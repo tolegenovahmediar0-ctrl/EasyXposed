@@ -1,55 +1,156 @@
 package com.zqstudio.easyxposed;
 
-import com.zqstudio.easyxposed.utils.Hool;
-import com.zqstudio.easyxposed.utils.Tool;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.telephony.TelephonyManager;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
-
-/**
- * CreateDate：2020/6/12 9:30
- * author：ShiYong.Z
- * version：1.0
- * Description： 模块真正意义上的hook代码所在。采用了三层结构，这三个层次保证了免重启。
-
- * 	第一层：XposedLoader。	主要作用，作为模块使用，对所有的应用生效。
- * 			次要作用，如果所有应用都hook，效率极低；所以这里就会过滤掉大部分的应用，让少部分的应用进入第二层。
- * 	第二层：本类的handleLoadPackage。	从初选应用中，过滤出真正要被hook的应用。
- * 			因为第二层已经不属于模块的初始hook了，属于模块的hook逻辑。
- * 	第三层：方法appHook。			真正意义上的hook逻辑，这里也是我们需要对应用进行实际操作的地方。
- */
 public final class EasyHooker implements IXposedHookLoadPackage {
 
-	@Override
-	public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+    private static final String PREFS_NAME = "tiktok_saturn_mod_prefs";
+    private float dX, dY;
+    private boolean isMoved = false;
 
-		// TODO 实际要被hook的应用包名
-		String strApp = "com.test.app";
-		if (!strApp.equals(lpparam.packageName)){
-			return;
-		}
+    @Override
+    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+        if (!lpparam.packageName.equals("com.zhiliaoapp.musically") &&
+            !lpparam.packageName.equals("com.ss.android.ugc.trill")) {
+            return;
+        }
 
-		// 开启第三层
-		if (Hool.saveClassloader(lpparam.classLoader)){
-			Tool.showLog("Hook Version = 0.2");
-			appHook();
-		}else{
-			Tool.showLog("Hook cant get Classloader, check !!!");
-		}
-	}
+        // 1. ФИЧА: Подмена региона SIM-карты
+        XposedHelpers.findAndHookMethod(TelephonyManager.class, "getSimCountryIso", new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                Context ctx = (Context) XposedHelpers.callStaticMethod(
+                        XposedHelpers.findClass("android.app.ActivityThread", null), "currentApplication");
+                if (ctx != null) {
+                    SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                    if (prefs.getBoolean("spoof_region", false)) {
+                        param.setResult("us");
+                    }
+                }
+            }
+        });
 
-	// 具体的hook逻辑：可以使用提供的API接口，也可以使用模板代码
-	private void appHook(){
-		Class<?> test = Hool.clazzForName("test.a.b.c");
-		Hool.hookMethod("com.sdk.controller.WebView$JSInterface",
-				"onWindowsClosed", test, new XC_MethodHook() {
-					@Override
-					protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-						super.beforeHookedMethod(param);
-						Tool.showStack();
-					}
-				});
-	}
+        // 2. ИНТЕРФЕЙС: Плавающая кнопка 🪐 поверх ленты TikTok
+        XposedHelpers.findAndHookMethod(Activity.class, "onCreate", Bundle.class, new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                Activity activity = (Activity) param.thisObject;
+                if (!activity.getClass().getName().contains("MainActivity")) return;
+
+                activity.getWindow().getDecorView().post(() -> addFloatingButton(activity));
+            }
+        });
+    }
+
+    private void addFloatingButton(Activity activity) {
+        ViewGroup rootView = (ViewGroup) activity.getWindow().getDecorView();
+        if (rootView.findViewWithTag("saturn_mod_btn") != null) return;
+
+        TextView btn = new TextView(activity);
+        btn.setTag("saturn_mod_btn");
+        btn.setText("🪐");
+        btn.setTextSize(20);
+        btn.setTextColor(Color.WHITE);
+        btn.setGravity(Gravity.CENTER);
+
+        GradientDrawable shape = new GradientDrawable();
+        shape.setShape(GradientDrawable.OVAL);
+        shape.setColor(Color.parseColor("#E6000000"));
+        shape.setStroke(4, Color.parseColor("#D8A464"));
+        btn.setBackground(shape);
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(125, 125);
+        params.gravity = Gravity.TOP | Gravity.END;
+        params.topMargin = 300;
+        params.rightMargin = 40;
+        btn.setLayoutParams(params);
+
+        btn.setOnTouchListener((v, event) -> {
+            switch (event.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    dX = v.getX() - event.getRawX();
+                    dY = v.getY() - event.getRawY();
+                    isMoved = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (Math.abs(event.getRawX() + dX - v.getX()) > 10 ||
+                        Math.abs(event.getRawY() + dY - v.getY()) > 10) {
+                        isMoved = true;
+                        v.setX(event.getRawX() + dX);
+                        v.setY(event.getRawY() + dY);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (!isMoved) {
+                        showModMenu(activity);
+                    }
+                    return true;
+            }
+            return false;
+        });
+
+        rootView.addView(btn);
+    }
+
+    // 3. МЕНЮ НАСТРОЕК TIKTOK SATURN
+    private void showModMenu(Activity activity) {
+        SharedPreferences prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+
+        LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(60, 45, 60, 45);
+        layout.setBackgroundColor(Color.parseColor("#0D0D0D"));
+
+        TextView title = new TextView(activity);
+        title.setText("🪐 TikTok Saturn");
+        title.setTextColor(Color.parseColor("#D8A464"));
+        title.setTextSize(22);
+        title.setPadding(0, 0, 0, 35);
+        layout.addView(title);
+
+        Switch regionSwitch = new Switch(activity);
+        regionSwitch.setText("Подмена региона (США)");
+        regionSwitch.setTextColor(Color.WHITE);
+        regionSwitch.setChecked(prefs.getBoolean("spoof_region", false));
+        regionSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            prefs.edit().putBoolean("spoof_region", isChecked).apply();
+            Toast.makeText(activity, "Перезапусти TikTok Saturn для применения", Toast.LENGTH_SHORT).show();
+        });
+        layout.addView(regionSwitch);
+
+        Switch cleanUiSwitch = new Switch(activity);
+        cleanUiSwitch.setText("Чистый экран (скоро)");
+        cleanUiSwitch.setTextColor(Color.GRAY);
+        cleanUiSwitch.setChecked(prefs.getBoolean("clean_ui", false));
+        cleanUiSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            prefs.edit().putBoolean("clean_ui", isChecked).apply();
+            Toast.makeText(activity, "Добавим в следующем обновлении!", Toast.LENGTH_SHORT).show();
+        });
+        layout.addView(cleanUiSwitch);
+
+        new AlertDialog.Builder(activity)
+                .setView(layout)
+                .setPositiveButton("Закрыть", null)
+                .show();
+    }
 }
